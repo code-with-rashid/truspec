@@ -50,6 +50,25 @@ jobs:
           node packages/cli/dist/index.js docs examples/petstore --title "Petstore API (example collection)" -o examples/petstore/API.md
           git diff --exit-code examples
 
+      # Behavior-contract gate — the committed *.behavior.yaml next to each example must still match
+      # what the example's own mock answers. This runs the real `truspec verify` end to end, the
+      # same command a user puts in CI, so a change to inference, comparison, or the file format
+      # that would break existing contracts fails on the commit that causes it.
+      - name: Example behavior contracts still match their mocks (`truspec verify`)
+        run: |
+          cli="node packages/cli/dist/index.js"
+          for example in blog petstore; do
+            $cli mock "examples/$example/openapi.yaml" --port 4000 > "mock-$example.log" 2>&1 &
+            mock=$!
+            for i in $(seq 1 30); do
+              curl -s -o /dev/null http://localhost:4000/ && break
+              sleep 1
+            done
+            token=example-token-for-the-mock $cli verify "examples/$example" --env local || { kill "$mock" 2>/dev/null; cat "mock-$example.log"; exit 1; }
+            kill "$mock" 2>/dev/null || true
+            wait "$mock" 2>/dev/null || true
+          done
+
   # The engine, CLI and web server all ship cross-platform — the CLI on npm, the web server inside
   # the desktop app's Windows and macOS installers — but every gate above runs only on Linux. Path
   # handling is exactly where that hurts: the workspace confinement guard, the `relative()` output

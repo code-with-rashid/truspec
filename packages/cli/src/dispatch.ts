@@ -1,6 +1,8 @@
+import { approveCommand } from "./commands/approve";
 import { codegenCommand } from "./commands/codegen";
 import { contractCommand } from "./commands/contract";
 import { coverageCommand } from "./commands/coverage";
+import { diffCommand } from "./commands/diff";
 import { driftCommand } from "./commands/drift";
 import { docsCommand } from "./commands/docs";
 import { envCommand } from "./commands/env";
@@ -10,8 +12,12 @@ import { importCommand } from "./commands/import";
 import { initCommand } from "./commands/init";
 import { lintCommand } from "./commands/lint";
 import { mockCommand } from "./commands/mock";
+import { ratifyCommand } from "./commands/ratify";
+import { recordCommand } from "./commands/record";
 import { runCommand } from "./commands/run";
 import { serveCommand } from "./commands/serve";
+import { statusCommand } from "./commands/status";
+import { verifyCommand } from "./commands/verify";
 import { closest } from "./args";
 
 declare const __TRUSPEC_VERSION__: string | undefined;
@@ -27,6 +33,15 @@ Usage:
   truspec drift --spec <openapi> [<dir>] [--live <baseUrl>] [--json]
   truspec coverage --spec <openapi> [<dir>] [--min <percent>] [--json]
   truspec contract --spec <openapi> [<dir>] [--env <name>] [--json]
+  truspec record [<dir>] [--env <name>] [--runs <n>] [--strict] [--header <name>]
+                         [--force --reason <text>] [--json] [--output <file>]
+  truspec verify [<dir>] [--env <name>] [--format text|json|markdown|junit|sarif]
+                         [--allow-additive] [--allow-unrecorded] [--hook] [--quiet] [--output <file>]
+  truspec diff [<dir>] [--env <name>] [--format markdown|text|json|junit|sarif] [--output <file>]
+  truspec approve [<dir>] (--id <change> | --request <file>) --reason <text> [--by <name>] [--json]
+  truspec status [<dir>] [--json]
+  truspec ratify --base <ref> --author <login> --approvals <a,b|@file> [--head <ref>]
+                         [--agent-login <login>] [--codeowners <file>] [--teams <file>] [--json]
   truspec gen <openapi> --out <dir> [--base-url-var <name>]
   truspec env [<name>] [--diff <a> <b>] [--strict] [--json]
   truspec docs [<dir>] [--out <file>] [--lang <target>]
@@ -45,6 +60,12 @@ Commands:
   drift      Diff a collection against an OpenAPI spec (+ --live API probe); non-zero exit on drift.
   coverage   Report which spec operations have a tested request (--min to gate).
   contract   Run the collection and validate each response against the spec; non-zero exit on violation.
+  record     Observe each request and write its behavior contract (*.behavior.yaml) beside it.
+  verify     Re-run requests and compare with the recorded contracts; exit 1 on a behavior change.
+  diff       Render the per-behavior diff as a PR comment (reports; never fails on a change).
+  approve    Ratify a behavior change: update the contract and record who approved it, and why.
+  status     Show what is under contract (reads files only; sends no request).
+  ratify     Check a pull request's contract changes were approved by someone other than the author.
   gen        Scaffold a request stub per operation from an OpenAPI spec.
   env        List, inspect, or diff the workspace's environments (never prints secret values).
   docs       Render a collection as committable Markdown documentation.
@@ -63,6 +84,12 @@ export const COMMANDS = [
   "drift",
   "coverage",
   "contract",
+  "record",
+  "verify",
+  "diff",
+  "approve",
+  "status",
+  "ratify",
   "gen",
   "codegen",
   "lint",
@@ -105,6 +132,18 @@ export async function main(argv: string[], io: MainIo = {}): Promise<number> {
       return coverageCommand(rest);
     case "contract":
       return contractCommand(rest);
+    case "record":
+      return recordCommand(rest);
+    case "verify":
+      return verifyCommand(rest);
+    case "diff":
+      return diffCommand(rest);
+    case "approve":
+      return approveCommand(rest);
+    case "status":
+      return statusCommand(rest);
+    case "ratify":
+      return ratifyCommand(rest);
     case "gen":
       return genCommand(rest);
     case "codegen":

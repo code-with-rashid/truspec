@@ -7,6 +7,8 @@ export interface CommandDeps {
   processEnv: NodeJS.ProcessEnv;
   stdout: (s: string) => void;
   stderr: (s: string) => void;
+  /** Reads the JSON a harness pipes to a hook on stdin. Injectable so tests need no real stdin. */
+  hookInput?: () => Promise<string>;
 }
 
 export function resolveDeps(deps: Partial<CommandDeps>): CommandDeps {
@@ -17,6 +19,7 @@ export function resolveDeps(deps: Partial<CommandDeps>): CommandDeps {
     processEnv: deps.processEnv ?? process.env,
     stdout: deps.stdout ?? ((s) => void process.stdout.write(s)),
     stderr: deps.stderr ?? ((s) => void process.stderr.write(s)),
+    ...(deps.hookInput ? { hookInput: deps.hookInput } : {}),
   };
 }
 

@@ -1,4 +1,5 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { BehaviorFileSchema } from "../behavior/schema";
 import {
   EnvironmentSchema,
   FolderConfigSchema,
@@ -22,6 +23,11 @@ export function buildJsonSchemas(): Record<string, unknown> {
     }),
     "environment.schema.json": zodToJsonSchema(EnvironmentSchema, {
       name: "TruSpecEnvironment",
+      $refStrategy: "none",
+    }),
+    // The behavior-contract file (`*.behavior.yaml`) — see docs/behavior-format.md.
+    "behavior.schema.json": zodToJsonSchema(BehaviorFileSchema, {
+      name: "TruSpecBehavior",
       $refStrategy: "none",
     }),
   };

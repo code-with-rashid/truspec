@@ -6,15 +6,22 @@ Common questions and the errors you're most likely to hit, with fixes.
 
 ## General
 
+### What is TruSpec for?
+
+Keeping an API honest while someone else changes it. A [behavior contract](./behavior-contract.md)
+records what each request's response looks like, a deterministic check compares it on every pull
+request, and a change to the contract needs approval from a human who is not its author. The
+OpenAPI checks ([drift, coverage, contract](./spec-sync.md)), the offline mock, and the request
+runner are the machinery around that. If you only want a place to send requests, a plain API
+client is simpler.
+
 ### How is TruSpec different from Postman or Bruno?
 
-TruSpec sits between them. Like **Bruno**, your collection is plain-text files in Git and
-everything works offline with no account. Unlike either, TruSpec treats your **OpenAPI spec
-as the source of truth** and ships first-class [drift detection](./spec-sync.md#drift),
-[coverage](./spec-sync.md#coverage), a [local mock server](./mocking.md), and a [first-party
-MCP server](./mcp.md) so AI agents and CI can run the collection and fail the build when
-code drifts from the spec. See the comparison table in the
-[main README](https://github.com/code-with-rashid/truspec#why-truspec).
+Like **Bruno**, your collection is plain-text files in Git and everything works offline with no
+account. Unlike a general API client, the point is the CI gate: contracts, drift, coverage, and
+a human approval step, not a polished request editor. **Bruno** and **Postman** are better
+clients: richer UIs, bigger ecosystems, team features. TruSpec's web UI and desktop app work but
+are in maintenance mode. See [the comparison below](#how-is-this-different-from-the-other-tools).
 
 ### Do I need an account or network access?
 
@@ -169,6 +176,76 @@ the path itself matched nothing.
 You're running `truspec serve` from a source checkout where the web bundle hasn't been
 built. Build it once and re-run. Installed-from-npm `truspec` bundles it. See
 [Editors → Web UI](./editors.md#web-ui).
+
+---
+
+## Behavior contracts
+
+### How is this different from the other tools?
+
+Compared: Schemathesis, Specmatic, oasdiff, Keploy, Bruno, Postman, and SmartBear Drift. Short version: each of these is better at *something* TruSpec is not, and most are complementary.
+What TruSpec adds is a small, committed, human-ratified record of observed behavior, checked
+without a model. This table is our reading as of late 2026; check each project for its current
+state.
+
+| Tool | What it does well | Where it is better than TruSpec | What TruSpec does differently |
+|---|---|---|---|
+| **Schemathesis** | Property-based testing: generates inputs from your OpenAPI spec and finds crashes, schema violations and edge cases. MIT, very actively maintained. | Finding bugs you did not think of. TruSpec does not fuzz. | Checks that behavior you have already seen has not changed, and who approved the change. Run both. |
+| **Specmatic** (open core) | Spec-first contract testing, with an MCP server and agent-friendly workflows. | Spec-driven testing, richer protocol support in the paid tier, more mature. | Needs no spec: the contract comes from observed behavior. Approvals live in git, not a hosted tool. |
+| **oasdiff** | Compares two OpenAPI specs and reports breaking changes. Free CLI and Action; a paid tier adds hosted per-change approvals. | Spec-to-spec breaking-change detection. If your spec is the source of truth, use it. | Compares your *running API* to what was recorded, so it catches code that changed without the spec changing. |
+| **Keploy** | Records real traffic into replayable tests, with noise handling. Large community. | Capturing real traffic, replay, and breadth. | Smaller and shape-first; the contract is meant to be reviewed by a person, and changes need a different person's approval. We found no approval workflow in Keploy. |
+| **Bruno** (OpenAPI Sync, mock, MCP) | A very good local-first client; syncs a collection with a spec. | The client itself, the UI, the ecosystem. | Sync keeps a collection in step with a spec; it is not a record of observed behavior or an approval. We have not verified whether Bruno's sync can fail a CI run. Check before relying on either. |
+| **Postman** | The most complete client and collaboration platform. Its AI features compare spec, collection and live responses. | Almost everything about being a client; team features. | Offline, open source, plain files, no credits, and the check is deterministic rather than model-driven. |
+| **SmartBear Drift** (PactFlow) | Validates a live API against its OpenAPI file in CI. Commercial. | Hosted features, support, a broader contract-testing platform. | Free and open; works without a spec; the contract and its approval are in your repository. Its docs say it does not cover multi-step workflows, which a TruSpec collection can chain. |
+
+### Can't my agent just write tests?
+
+Yes, and it should. Writing requests and assertions is something agents do well, and TruSpec's
+whole format is designed for that. The problem is not who writes the tests. It is **who decides
+they are right.** When an agent changes an endpoint it can change the test to match, and research
+on coding agents keeps finding that they weaken or delete the checks in their way. Even an honest
+agent cannot know whether a changed response was *intended*.
+
+A behavior contract is recorded by a deterministic tool, so the agent cannot reword it. A change to
+it is a visible diff, and it merges only when a human other than the author approves it. The agent
+still writes the requests. It just cannot grade its own work.
+
+If you read every line your agents write, you may not need this. It earns its place when the
+volume of change outgrows what a person can review line by line.
+
+### Does `verify` use an AI model?
+
+No. It sends your requests, compares the responses to the contract, and exits. Same inputs, same
+result. No model, no network except your own API.
+
+### `verify` exits `2`. What does that mean?
+
+TruSpec could not tell. The API was unreachable, a `{{variable}}` was unresolved, or a contract
+file is invalid. It is deliberately not exit `1`, so a flaky network never looks like "the API
+changed". Fix the cause (the message names it) and re-run.
+
+### `verify` reports a change I intended. What now?
+
+Review the diff, then ratify it: `truspec approve --request <file> --reason "<why>"`. TruSpec
+rewrites just that part of the contract and appends your reason. Commit the file; the pull-request
+review is the approval. There is no approve-everything switch on purpose.
+
+### A field changes on every run and `verify` keeps flagging it
+
+Record with two or more runs (`record --runs 3`) so TruSpec sees the variation, and prefer the
+default levels: `type` and `format` do not care about values. If a field is genuinely unstable, set
+`level: ignore` on that path in the contract and say why in the pull request.
+
+### `record` skipped a request
+
+It already has a contract. `record` never overwrites one silently: replacing a contract is a
+ratification, so it needs `--force --reason "…"`. To change part of a contract, use `approve`.
+
+### Will `record` write my token into git?
+
+No. By default a contract stores no response values, only types. Values you opt in to
+(`--strict`, `level: exact`) are refused if they look like credentials, and the finished file is
+scanned before it is written. See [Secrets never reach git](./behavior-contract.md#secrets-never-reach-git).
 
 ---
 

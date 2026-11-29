@@ -38,6 +38,10 @@ describe("MCP server (in-memory client ↔ server)", () => {
         "truspec_validate_request",
         "truspec_delete_request",
         "truspec_format_reference",
+        "truspec_record",
+        "truspec_verify",
+        "truspec_diff",
+        "truspec_status",
       ]),
     );
     await client.close();

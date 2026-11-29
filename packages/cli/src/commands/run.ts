@@ -3,6 +3,7 @@ import { runPath, watchWorkspace, type WorkspaceRunResult } from "@truspec/core/
 import { formatHuman, formatJson, formatJunit } from "../output";
 import { formatHtml } from "../report-html";
 import { buildFetch, mergeTransport, transportFromEnv } from "../transport";
+import { applySafety } from "../shared";
 import { type CommandDeps, emit, num, resolveDeps } from "./deps";
 import { argError } from "../args";
 
@@ -33,6 +34,9 @@ export async function runCommand(argv: string[], deps: Partial<CommandDeps> = {}
     "client-cert": { type: "string" },
     "client-key": { type: "string" },
     "client-key-passphrase": { type: "string" },
+    "allow-host": { type: "string", multiple: true },
+    "read-only": { type: "boolean" },
+    "audit-log": { type: "string" },
   } as const;
 
   let values: {
@@ -58,6 +62,9 @@ export async function runCommand(argv: string[], deps: Partial<CommandDeps> = {}
     "client-cert"?: string;
     "client-key"?: string;
     "client-key-passphrase"?: string;
+    "allow-host"?: string[];
+    "read-only"?: boolean;
+    "audit-log"?: string;
   };
   let positionals: string[];
   try {
@@ -115,6 +122,17 @@ export async function runCommand(argv: string[], deps: Partial<CommandDeps> = {}
     d.stderr("Warning: --insecure disables TLS certificate verification for this run.\n");
   }
 
+  // The safety policy (allowed hosts, read-only, audit log) wraps whichever fetch is in use — an
+  // injected one included — so the boundary does not depend on how the transport was built.
+  let safeFetch: typeof globalThis.fetch | undefined;
+  try {
+    safeFetch = applySafety(d, d.fetch ?? transportFetch, values);
+  } catch (e) {
+    d.stderr(`Error: ${(e as Error).message}
+`);
+    return 1;
+  }
+
   const reporter = values.reporter ?? (values.json ? "json" : "human");
   if (!REPORTERS.includes(reporter as Reporter)) {
     d.stderr(`Unknown --reporter "${reporter}". Known: ${REPORTERS.join(", ")}.\n`);
@@ -130,7 +148,7 @@ export async function runCommand(argv: string[], deps: Partial<CommandDeps> = {}
         spec: values.spec,
         cwd: d.cwd,
         // An injected fetch (tests, embedding) always wins over the transport flags.
-        fetch: d.fetch ?? transportFetch,
+        fetch: safeFetch,
         now: d.now,
         processEnv: d.processEnv,
         timeoutMs: num(values.timeout),

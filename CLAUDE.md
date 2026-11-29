@@ -5,10 +5,12 @@ Keep it accurate as the format evolves; agents rely on it.
 
 ## What this project is
 
-A local-first, spec-synced API client. Collections are plain-text YAML files in the
-user's repo and are the single source of truth. Everything works offline. See `README.md`
-and the project brief for the strategy; the durable principles are: open-source first,
-local-first, agent-native by design, refuse bloat.
+A local-first tool that keeps an API honest while something else changes it. Collections are
+plain-text YAML files in the user's repo and are the single source of truth. Next to each request
+sits a **behavior contract** (`*.behavior.yaml`): what the response looks like, recorded by a
+deterministic tool and changeable only with a human's approval. Everything works offline. See
+`README.md` for the strategy; the durable principles are: open-source first, local-first, the
+author of a change is never its judge, refuse bloat.
 
 ## Repository layout
 
@@ -19,6 +21,8 @@ packages/
     src/runner/      interpolation, auth, fetch, declarative assertions
     src/workspace/   discovery, folder inheritance, env + secret resolution
     src/spec/        OpenAPI drift + coverage
+    src/behavior/    behavior contracts: record / verify / diff / approve / ratify + the *.behavior.yaml format
+    src/safety/      host allowlist, read-only mode, audit log around outgoing requests
     src/importers/   postman v2.1 + bruno + insomnia + curl + HAR -> .tspec.yaml
     src/codegen/     request -> runnable snippet in 17 clients/languages
     src/lint/        static checks over a collection (secrets, dead assertions, undeclared vars)
@@ -26,14 +30,14 @@ packages/
     src/mock/        local mock server generated from a spec
     src/http/        shared HTTP-server lifecycle (a shutdown that always terminates)
     schema/          PUBLISHED JSON Schema (generated; do not hand-edit)
-  cli/           truspec — `run` / `drift` / `coverage` / `contract` / `gen` / `codegen` / `lint` / `docs` / `env` / `import` / `mock`
-  mcp-server/    @truspec/mcp-server — 23 tools over the official MCP SDK
+  cli/           truspec — `record` / `verify` / `diff` / `approve` / `status` / `ratify` / `run` / `drift` / `coverage` / `contract` / `gen` / `codegen` / `lint` / `docs` / `env` / `import` / `mock`
+  mcp-server/    @truspec/mcp-server — 27 tools over the official MCP SDK (no approve tool, on purpose)
 examples/        petstore + blog sample collections (+ openapi.yaml) for tests + demos
 ```
 
 Core modules are imported via subpaths: `@truspec/core/format`, `/runner`, `/workspace`,
-`/spec`, `/importers`, `/exporters`, `/codegen`, `/lint`, `/docs`, `/mock`, `/http`. The filesystem/server modules (`workspace`, `spec`,
-`importers`, `mock`, `http`) are kept out of the browser-safe main entry on purpose.
+`/spec`, `/behavior`, `/safety`, `/importers`, `/exporters`, `/codegen`, `/lint`, `/docs`, `/mock`, `/http`. The filesystem/server modules (`workspace`, `spec`,
+`behavior`, `safety`, `importers`, `mock`, `http`) are kept out of the browser-safe main entry on purpose.
 
 ## File format (v0, schema version `0.1`)
 
@@ -170,6 +174,53 @@ secrets:                # NAMES only — values come from OS env or a project .e
 
 A `.env` file at the workspace root is also loaded for secret resolution (real OS env vars win).
 
+## Behavior contracts
+
+A behavior contract is `<request>.behavior.yaml`, **next to** `<request>.tspec.yaml`. It records the
+response's status, content type, and the *shape* of the body (types and formats, not values). The
+full spec is `docs/behavior-format.md`; the JSON Schema is `packages/core/schema/behavior.schema.json`.
+
+```
+truspec record <dir> --env <name>     write contracts for requests that have none (never overwrites)
+truspec verify <dir> --env <name>     compare behavior with the contracts   exit 0 match · 1 changed · 2 could not tell
+truspec diff <dir> --env <name>       the same comparison as a PR comment (Markdown)
+truspec status <dir>                  what is under contract; sends no request
+truspec approve <dir> --request <file> --reason "<why>"     HUMAN ONLY
+truspec ratify --base <ref> --author <login> --approvals <a,b>     CI: was every contract change approved by a non-author?
+```
+
+### Rules for agents (hard)
+
+1. **Never edit, delete, regenerate, or `--force` a `*.behavior.yaml`** to make `verify` pass. Do not
+   add `level: ignore`, loosen a path, or re-record. A contract the author can change in the same
+   pull request is not a contract.
+2. **Never weaken, delete, or skip an assertion** to get a green run.
+3. **Never run `truspec approve`**, and never pass `--allow-automated`. Approving is a human's
+   decision. There is deliberately no MCP tool for it.
+4. After any change to the API, run `truspec verify` (or `truspec_verify`). **Exit `1` means stop:**
+   run `truspec diff`, show it to the human, say whether the change was intended, and let them decide.
+   **Exit `2` is neither a pass nor a change**: report it (the API was unreachable, a variable was
+   unset, or a contract file is invalid).
+5. New endpoint: write the request file, then `truspec record`. That adds a contract; it never
+   rewrites one. Tell the human a contract was added.
+6. Keep secrets out of everything: reference them by name. Contracts refuse to be written if they
+   hold something credential-shaped. If you are told to keep requests inside a boundary, honor
+   `--allow-host`, `--read-only` and `--audit-log` (or `TRUSPEC_ALLOW_HOSTS`, `TRUSPEC_READ_ONLY`,
+   `TRUSPEC_AUDIT_LOG`).
+
+### Contract rules for authors of this repo
+
+- A contract holds **no response values** by default; only `--strict` or `level: exact` pin any, and
+  anything secret-shaped is refused (`packages/core/src/behavior/scrub.ts`). The finished file is
+  scanned before it is written. Keep it that way.
+- The comparison (`compareBehavior`) must stay **deterministic and local**: no model, no clock, no
+  network. Same inputs, same list of changes in the same order, with stable change ids.
+- Exit codes are a contract: `0` match, `1` changed (including unrecorded, orphaned, failed
+  assertions), `2` infrastructure. Never turn an infrastructure error into `1`.
+- `tspecBehavior` is versioned and strict. Any change to the format bumps it and ships a migration.
+- The example contracts under `examples/` are generated by `node scripts/record-examples.mjs` and
+  checked by `packages/core/test/behavior-examples.test.ts` and CI. Re-record after a format change.
+
 ## Conventions (hard rules)
 
 - **Validate before writing.** Use `parse.request.serialize(value)` from `@truspec/core`
@@ -186,3 +237,7 @@ A `.env` file at the workspace root is also loaded for secret resolution (real O
 - Write tests alongside each module. Prefer declarative assertions over JS (no JS sandbox in v0).
 - Don't add anything from the deferred list (dashboards, flow builders, mandatory cloud,
   exotic protocols) without an explicit human decision.
+- The web UI, desktop app and VS Code extension are in maintenance mode: fix bugs, do not add
+  features. New work goes into the behavior-contract workflow.
+- Docs are tested: every `truspec <command> --flag` in `docs/*.md`, `README.md` and this file must be
+  a real invocation (`packages/cli/test/documented-flags.test.ts`).

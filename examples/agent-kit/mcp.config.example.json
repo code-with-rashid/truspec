@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "truspec": {
+      "command": "npx",
+      "args": ["-y", "@truspec/mcp-server"],
+      "env": {
+        "TRUSPEC_ALLOW_HOSTS": "localhost:4000,staging.example.com",
+        "TRUSPEC_AUDIT_LOG": ".truspec/audit.jsonl",
+        "TRUSPEC_ACTOR": "claude-code"
+      }
+    }
+  }
+}

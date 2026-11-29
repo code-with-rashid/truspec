@@ -21,6 +21,12 @@ vi.mock("../src/commands/run", () => stub("run"));
 vi.mock("../src/commands/drift", () => stub("drift"));
 vi.mock("../src/commands/coverage", () => stub("coverage"));
 vi.mock("../src/commands/contract", () => stub("contract"));
+vi.mock("../src/commands/record", () => stub("record"));
+vi.mock("../src/commands/verify", () => stub("verify"));
+vi.mock("../src/commands/diff", () => stub("diff"));
+vi.mock("../src/commands/approve", () => stub("approve"));
+vi.mock("../src/commands/status", () => stub("status"));
+vi.mock("../src/commands/ratify", () => stub("ratify"));
 vi.mock("../src/commands/gen", () => stub("gen"));
 vi.mock("../src/commands/codegen", () => stub("codegen"));
 vi.mock("../src/commands/lint", () => stub("lint"));
@@ -57,6 +63,12 @@ const COMMANDS = [
   "drift",
   "coverage",
   "contract",
+  "record",
+  "verify",
+  "diff",
+  "approve",
+  "status",
+  "ratify",
   "gen",
   "codegen",
   "lint",

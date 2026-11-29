@@ -8,7 +8,7 @@ branding:
 
 inputs:
   command:
-    description: "TruSpec subcommand to run: run | drift | coverage | contract."
+    description: "TruSpec subcommand to run: run | drift | coverage | contract | record | verify | diff | status. `verify` is the behavior-contract gate; `diff` renders the same comparison as a PR comment. To ratify behavior changes use the separate ratify action."
     required: false
     default: "run"
   dir:
@@ -34,12 +34,20 @@ inputs:
     description: "Emit machine-readable JSON output."
     required: false
     default: "false"
+  format:
+    description: "Report format for verify / diff: text | json | markdown | junit | sarif."
+    required: false
+    default: ""
+  output:
+    description: "Write the report to this file instead of stdout (verify / diff / run)."
+    required: false
+    default: ""
   args:
     description: "Extra raw arguments appended to the command (escape hatch)."
     required: false
     default: ""
   version:
-    description: "Version of the `truspec` npm package to run (e.g. 0.7.0, or latest)."
+    description: "Version of the `truspec` npm package to run (e.g. 0.10.0, or latest). Pin an exact version for a gate you want to be reproducible."
     required: false
     default: "latest"
   node-version:
@@ -66,6 +74,8 @@ runs:
         TS_MIN: ${{ inputs.min }}
         TS_LIVE: ${{ inputs.live }}
         TS_JSON: ${{ inputs.json }}
+        TS_FORMAT: ${{ inputs.format }}
+        TS_OUTPUT: ${{ inputs.output }}
         TS_ARGS: ${{ inputs.args }}
         TS_VERSION: ${{ inputs.version }}
       run: |
@@ -77,6 +87,8 @@ runs:
         [ -n "$TS_MIN" ]  && args+=( --min "$TS_MIN" )
         [ -n "$TS_LIVE" ] && args+=( --live "$TS_LIVE" )
         [ "$TS_JSON" = "true" ] && args+=( --json )
+        [ -n "$TS_FORMAT" ] && args+=( --format "$TS_FORMAT" )
+        [ -n "$TS_OUTPUT" ] && args+=( --output "$TS_OUTPUT" )
         # Word-split TS_ARGS intentionally (escape hatch for extra flags).
         # shellcheck disable=SC2206
         [ -n "$TS_ARGS" ] && args+=( $TS_ARGS )

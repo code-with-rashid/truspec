@@ -10,7 +10,9 @@
       "@truspec/core/workspace": ["../core/src/workspace/index.ts"],
       "@truspec/core/spec": ["../core/src/spec/index.ts"],
       "@truspec/core/importers": ["../core/src/importers/index.ts"],
-      "@truspec/core/mock": ["../core/src/mock/index.ts"]
+      "@truspec/core/mock": ["../core/src/mock/index.ts"],
+      "@truspec/core/behavior": ["../core/src/behavior/index.ts"],
+      "@truspec/core/safety": ["../core/src/safety/index.ts"]
     }
   },
   "include": ["src", "test"],

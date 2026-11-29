@@ -45,6 +45,8 @@ import { startMockServer } from "@truspec/core/mock";
 | `@truspec/core/jsonpath` | The JSONPath subset assertions and captures use. | browser-safe |
 | `@truspec/core/mock` | Local mock server from a spec. | Node |
 | `@truspec/core/http` | Shared HTTP-server lifecycle (a shutdown that always terminates). | Node |
+| `@truspec/core/behavior` | Behavior contracts: record, verify, diff, approve, ratify. | Node |
+| `@truspec/core/safety` | Execution boundary: host allowlist, read-only mode, audit log. | Node |
 | `@truspec/core/schema/*.json` | The published JSON Schema files, importable directly. | any |
 
 The main entry (`@truspec/core`) re-exports `format` and `runner` as namespaces; prefer the
@@ -285,6 +287,64 @@ writeScaffold(result.files, "./api");
 | `probeLiveOperations(ops, baseUrl, opts?)` | `Promise<LiveProbeResult>` | The GET/HEAD live probe. |
 
 See [Spec sync](./spec-sync.md) for what these reports mean.
+
+---
+
+## `behavior` — record, verify, ratify
+
+The engine behind `truspec record` / `verify` / `diff` / `approve` / `status` / `ratify`. A
+behavior contract is a `*.behavior.yaml` file per request; see
+[Behavior contracts](./behavior-contract.md) and [the file format](./behavior-format.md).
+
+```ts
+import { recordBehavior, verifyBehavior, approveChanges, formatVerify } from "@truspec/core/behavior";
+
+await recordBehavior("./api", { env: "local", runs: 2 });          // RecordReport
+const report = await verifyBehavior("./api", { env: "local" });    // VerifyReport — exitCode 0 | 1 | 2
+console.log(formatVerify(report, "markdown"));                      // text | json | markdown | junit | sarif
+
+await approveChanges("./api", {
+  env: "local",
+  requests: ["get-pet.tspec.yaml"],
+  reason: "v2 response",
+  by: "Dana",
+});
+```
+
+| Export | Returns | Notes |
+|---|---|---|
+| `recordBehavior(path, opts?)` | `Promise<RecordReport>` | Observes each request `runs` times; never overwrites without `force` + `reason`. |
+| `verifyBehavior(path, opts?)` | `Promise<VerifyReport>` | `{ exitCode, requests, orphaned, summary }`; changes carry stable ids. |
+| `approveChanges(path, opts)` | `Promise<ApproveReport>` | Needs `reason` and `ids` or `requests`; appends a ratification. |
+| `behaviorStatus(path, opts?)` | `BehaviorStatus` | Reads files only. |
+| `compareBehavior(contract, observed)` | `Comparison` | The pure comparison: no I/O, no clock. |
+| `formatVerify(report, format, version?)` | `string` | `text`, `json`, `markdown`, `junit`, `sarif`. |
+| `ratify(input)` | `RatifyResult` | The pull-request approval rule: data in, verdict out. |
+| `changedContracts(cwd, base, head?)` | `ChangedFile[]` | Contract files a branch changes, by merge base. |
+| `codeownersAtRef(cwd, ref)` | `string \| undefined` | CODEOWNERS as it is on a ref — use the base, never the head. |
+| `BehaviorFileSchema`, `readBehavior`, `writeBehavior` | | The Zod schema and the atomic, secret-scanning writer. |
+| `findSecret(text)`, `redactTokens(text)` | | The secret-shaped-value detector the writer uses. |
+
+---
+
+## `safety` — the execution boundary
+
+```ts
+import { guardFetch, policyFromEnv } from "@truspec/core/safety";
+
+const fetch = guardFetch(undefined, {
+  allowHosts: ["api.example.com", "*.example.net"],
+  readOnly: true,
+  auditFile: "./audit.jsonl",
+  actor: "agent",
+});
+```
+
+`guardFetch(base, policy)` wraps a `fetch`. A request to a host outside `allowHosts`, or a mutating
+method under `readOnly`, throws a `PolicyViolation`; every request — allowed or refused — appends
+one line to `auditFile` carrying method, host, path and outcome, never a query, header or body.
+`policyFromEnv(env)` reads `TRUSPEC_ALLOW_HOSTS`, `TRUSPEC_READ_ONLY`, `TRUSPEC_AUDIT_LOG` and
+`TRUSPEC_ACTOR`; `looksAutomated(env)` is true under an agent harness or CI.
 
 ---
 

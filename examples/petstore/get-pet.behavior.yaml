@@ -1,0 +1,14 @@
+# TruSpec behavior contract — record: truspec record · check: truspec verify · change: truspec approve
+tspecBehavior: "1"
+request: get-pet.tspec.yaml
+operation: GET /pets/{id}
+runs: 2
+response:
+  status: 200
+  contentType: application/json
+  kind: json
+  body:
+    $: { type: object }
+    $.id: { type: integer }
+    $.name: { type: string }
+    $.tag: { type: string }

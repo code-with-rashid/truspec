@@ -1,0 +1,14 @@
+# Copy to .github/CODEOWNERS in YOUR repo.
+#
+# A behavior contract is a promise about what your API does. Whoever edits one
+# is changing that promise, so a human code owner other than the author has to
+# approve it. Turn on "Require review from Code Owners" in branch protection (or a
+# ruleset) so GitHub enforces this itself; `truspec ratify` then explains and
+# double-checks it.
+
+*.behavior.yaml                           @your-org/api-owners
+
+# The gate must not be editable by the change it judges: the same owners approve
+# any change to it.
+/.github/CODEOWNERS                       @your-org/api-owners
+/.github/workflows/behavior-contract.yml  @your-org/api-owners
