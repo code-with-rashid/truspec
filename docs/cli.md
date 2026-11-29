@@ -20,6 +20,12 @@ truspec --version
 | [`drift`](#drift) | Diff a collection against an OpenAPI spec; non-zero exit on drift. |
 | [`coverage`](#coverage) | Report which spec operations have a tested request. |
 | [`contract`](#contract) | Run the collection and validate responses against the spec's schemas. |
+| [`record`](#record) | Observe each request and write its behavior contract beside it. |
+| [`verify`](#verify) | Re-run requests and compare with the contracts; exit `1` on a behavior change. |
+| [`diff`](#diff) | Render the per-behavior diff as a PR comment; reports, never fails on a change. |
+| [`approve`](#approve) | Ratify a behavior change, recording who approved it and why. |
+| [`status`](#status) | Show what is under contract (reads files; sends nothing). |
+| [`ratify`](#ratify) | Check a pull request's contract changes were approved by someone other than the author. |
 | [`gen`](#gen) | Scaffold a request stub per operation from a spec. |
 | [`codegen`](#codegen) | Render a request as a runnable snippet in another client or language. |
 | [`lint`](#lint) | Static checks over a collection; non-zero exit on an error. |
@@ -107,6 +113,9 @@ truspec run <path> [--env <name>] [--spec <openapi>] [--var k=v] [--grep <re>] [
 | `--client-cert <file>` | | Client certificate for mutual TLS. |
 | `--client-key <file>` | | Client key for mutual TLS. |
 | `--client-key-passphrase <s>` | | Passphrase for an encrypted client key. |
+| `--allow-host <host>` | | Only send to this host (`api.example.com`, `*.example.com`, or `host:port`). Repeatable. See [Safety flags](#safety-flags). |
+| `--read-only` | | Refuse any method other than `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | | Append one JSON line per request (method, host, path, status; never a query, header or body). |
 | `--json` | | Shorthand for `--reporter json`. |
 | `--reporter <fmt>` | | Output format: `human` (default), `json`, `junit`, or `html`. |
 | `--output <file>` | `-o` | Write the report to a file instead of stdout. |
@@ -477,6 +486,318 @@ Untested — no request exercises these (1, see `coverage`):
 
 Contract violations: 1.
 ```
+
+---
+
+## `record`
+
+Observe each request and write its **behavior contract** — `<name>.behavior.yaml`, beside the
+request — describing what the API did: status, content type, and the *shape* of a JSON body.
+Commit those files; they are what [`verify`](#verify) holds the API to. See
+[Behavior contracts](./behavior-contract.md) for the idea and
+[the file format](./behavior-format.md) for what is written.
+
+```
+truspec record [<dir>] [--env <name>] [--spec <openapi>] [--var k=v] [--grep <re>] [--tag <name>]
+               [--runs <n>] [--strict] [--header <name>] [--force --reason <text> [--by <name>]]
+               [--json] [--output <file>] [--timeout <ms>]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--env <name>` | `-e` | Environment to load (`environments/<name>.env.yaml`). |
+| `--spec <openapi>` | `-s` | Also validate each spec-linked response against the OpenAPI response schema. |
+| `--var <name=value>` | | Override or add a variable. Repeatable; wins over the environment. |
+| `--grep <regex>` | `-g` | Only run requests whose **name or path** matches (case-insensitive). |
+| `--tag <name>` | | Only run requests carrying this tag. Repeatable (OR). |
+| `--timeout <ms>` | | Per-request timeout. Default `30000`. |
+| `--runs <n>` | | Observe each request `n` times (default `2`). Two or more lets TruSpec see which values vary. |
+| `--strict` | | Also pin primitive values that were identical on every run, at `exact` level. Opt-in: it is the level that produces noise. A secret-shaped value is never pinned. |
+| `--header <name>` | | Also pin this response header (lower-case name). Repeatable. Content type is always recorded. |
+| `--force` | | Re-record a request that already has a contract. Requires `--reason`; it is a ratification. |
+| `--reason <text>` | | Why the contract is being replaced. Only valid with `--force`. |
+| `--by <name>` | | Who is re-recording. Default: `TRUSPEC_APPROVER`, then `git config user.name`, then the OS user. |
+| `--json` | | Machine-readable `RecordReport`. |
+| `--output <file>` | `-o` | Write the report to a file. |
+| `--insecure` | `-k` | Skip TLS certificate verification (warns on stderr). |
+| `--proxy <url>` | | Route requests through a proxy. |
+| `--no-proxy <list>` | | Hosts that bypass `--proxy`, in `NO_PROXY` syntax. |
+| `--ca <file>` | | Trust an extra CA certificate. Repeatable. |
+| `--client-cert <file>` | | Client certificate for mutual TLS. |
+| `--client-key <file>` | | Client key for mutual TLS. |
+| `--client-key-passphrase <s>` | | Passphrase for an encrypted client key. |
+| `--allow-host <host>` | | Only send to this host. Repeatable. See [Safety flags](#safety-flags). |
+| `--read-only` | | Refuse any method other than `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | | Append one JSON line per request to this file. |
+
+`<dir>` defaults to `.` and may also be a single request file. The whole selection is run (so a
+login that captures a token still feeds the requests after it), but a request that already has a
+contract is **skipped** unless `--force` is given — recording can never silently re-approve a
+change. A request that cannot be reached, whose status or body kind differs between runs, or whose
+contract would contain something secret-shaped is reported as an error and no file is written for
+it. The default contract holds shapes, not values: `$.owner.email: { type: string, format: email }`,
+never the address.
+
+**Exit code:** `0` if every selected request was recorded or already had a contract, `1` if any
+failed or nothing was found, `2` on a usage error.
+
+```bash
+truspec record ./api --env local                 # record what is new
+truspec record ./api --env local --runs 3 --strict
+truspec record ./api --env local --force --reason "API v2 launch"
+```
+
+---
+
+## `verify`
+
+Re-run each request and compare the response with its recorded contract. This is the gate: it
+makes no model call, reads no clock, and gives the same verdict for the same API every time.
+
+```
+truspec verify [<dir>] [--env <name>] [--spec <openapi>] [--var k=v] [--grep <re>] [--tag <name>]
+               [--format text|json|markdown|junit|sarif] [--json] [--output <file>]
+               [--allow-additive] [--allow-unrecorded] [--hook] [--quiet] [--timeout <ms>]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--env <name>` | `-e` | Environment to load (`environments/<name>.env.yaml`). |
+| `--spec <openapi>` | `-s` | Also validate each spec-linked response against the OpenAPI response schema. |
+| `--var <name=value>` | | Override or add a variable. Repeatable; wins over the environment. |
+| `--grep <regex>` | `-g` | Only run requests whose **name or path** matches (case-insensitive). |
+| `--tag <name>` | | Only run requests carrying this tag. Repeatable (OR). |
+| `--timeout <ms>` | | Per-request timeout. Default `30000`. |
+| `--format <fmt>` | `-f` | Output format: `text` (default), `json`, `markdown` (a PR comment), `junit`, or `sarif`. |
+| `--json` | | Shorthand for `--format json`. |
+| `--output <file>` | `-o` | Write the report to a file instead of stdout. |
+| `--allow-additive` | | A new field in a response does not fail the gate (it is still listed, marked waived). |
+| `--allow-unrecorded` | | A request with no contract yet does not fail the gate. |
+| `--hook` | | Agent-hook mode: stay silent unless behavior changed, then print the report to **stderr** and exit `2`. See below. |
+| `--quiet` | `-q` | Print nothing when everything matches. |
+| `--insecure` | `-k` | Skip TLS certificate verification (warns on stderr). |
+| `--proxy <url>` | | Route requests through a proxy. |
+| `--no-proxy <list>` | | Hosts that bypass `--proxy`, in `NO_PROXY` syntax. |
+| `--ca <file>` | | Trust an extra CA certificate. Repeatable. |
+| `--client-cert <file>` | | Client certificate for mutual TLS. |
+| `--client-key <file>` | | Client key for mutual TLS. |
+| `--client-key-passphrase <s>` | | Passphrase for an encrypted client key. |
+| `--allow-host <host>` | | Only send to this host. Repeatable. See [Safety flags](#safety-flags). |
+| `--read-only` | | Refuse any method other than `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | | Append one JSON line per request to this file. |
+
+Every change has a stable **id** (`[a1b2c3d4]`) — the same change to the same request always has
+the same one — which is what [`approve --id`](#approve) takes. Changes are `breaking` (removed or
+retyped field, a different status or content type, a value that no longer matches) or `additive`
+(a new field). Both need a human; severity only decides whether `--allow-additive` may wave one
+through. A contract path under an empty array cannot be checked and is reported as *unverified*
+rather than as removed.
+
+A request's own `assertions` still run; a failing one fails the gate even if the shape matches.
+A contract with no request left (the file was deleted) is **orphaned**, which also fails: deleting
+a request is a change to what the API is held to.
+
+**Exit code:** `0` every request matches its contract · `1` behavior changed, a request has no
+contract, a contract is orphaned, or an assertion failed · `2` could not tell — a request failed
+before a response came back, a contract file is invalid, or no requests were found (a gate that
+verified nothing must not pass). When both happen, `1` wins: a definite finding is more useful
+than an infrastructure error.
+
+**Hook mode.** `--hook` is for a coding agent's harness (for example a Claude Code `PostToolUse`
+or `Stop` hook): it exits `2` with the report on stderr only when the behavior the agent just
+produced differs from the contract, which is the convention that feeds the message back to the
+agent. It never blocks for any other reason — a down network, an unrecorded new request, or no
+contract at all exit `0` silently. When the harness pipes a payload that says `stop_hook_active`
+(a Claude Code `Stop` hook re-run after it already blocked once), it also exits `0` silently, so an
+agent that cannot fix the change does not loop forever. It is feedback for the agent, not the
+authority: the authority is CI.
+
+```bash
+truspec verify ./api --env local                          # the gate
+truspec verify ./api --env local --format sarif --output behavior.sarif
+truspec verify ./api --env local --hook                   # inside an agent hook
+```
+
+---
+
+## `diff`
+
+Render the per-behavior diff — by default a Markdown **pull-request comment** with a hidden marker,
+so a CI step can find and update its own comment instead of adding another.
+
+```
+truspec diff [<dir>] [--env <name>] [--spec <openapi>] [--var k=v] [--grep <re>] [--tag <name>]
+             [--format markdown|text|json|junit|sarif] [--json] [--output <file>]
+             [--allow-additive] [--allow-unrecorded] [--timeout <ms>]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--env <name>` | `-e` | Environment to load (`environments/<name>.env.yaml`). |
+| `--spec <openapi>` | `-s` | Also validate each spec-linked response against the OpenAPI response schema. |
+| `--var <name=value>` | | Override or add a variable. Repeatable; wins over the environment. |
+| `--grep <regex>` | `-g` | Only run requests whose **name or path** matches (case-insensitive). |
+| `--tag <name>` | | Only run requests carrying this tag. Repeatable (OR). |
+| `--timeout <ms>` | | Per-request timeout. Default `30000`. |
+| `--format <fmt>` | `-f` | Output format: `markdown` (default), `text`, `json`, `junit`, or `sarif`. |
+| `--json` | | Shorthand for `--format json`. |
+| `--output <file>` | `-o` | Write the report to a file instead of stdout. |
+| `--allow-additive` | | A new field in a response is listed as waived rather than as a change. |
+| `--allow-unrecorded` | | A request with no contract yet is not reported as needing one. |
+| `--insecure` | `-k` | Skip TLS certificate verification (warns on stderr). |
+| `--proxy <url>` | | Route requests through a proxy. |
+| `--no-proxy <list>` | | Hosts that bypass `--proxy`, in `NO_PROXY` syntax. |
+| `--ca <file>` | | Trust an extra CA certificate. Repeatable. |
+| `--client-cert <file>` | | Client certificate for mutual TLS. |
+| `--client-key <file>` | | Client key for mutual TLS. |
+| `--client-key-passphrase <s>` | | Passphrase for an encrypted client key. |
+| `--allow-host <host>` | | Only send to this host. Repeatable. See [Safety flags](#safety-flags). |
+| `--read-only` | | Refuse any method other than `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | | Append one JSON line per request to this file. |
+
+`diff` runs the same comparison as [`verify`](#verify) but **reports; it does not gate**: it exits
+`0` when behavior changed, because showing the change is its whole job. Put `verify` beside it as
+the step that fails the build. It exits `2` only when it could not compare at all, or on a usage
+error.
+
+```bash
+truspec diff ./api --env local --output behavior-comment.md
+```
+
+---
+
+## `approve`
+
+Ratify a behavior change: rewrite the contract to what the API does now, and record **who approved
+it and why** inside the contract file, where the pull-request diff shows it.
+
+```
+truspec approve [<dir>] (--id <change> | --request <file>) --reason <text> [--by <name>]
+                [--allow-automated] [--env <name>] [--spec <openapi>] [--var k=v]
+                [--grep <re>] [--tag <name>] [--json] [--timeout <ms>]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--id <change>` | | Ratify one change, by the id `verify` printed. Repeatable. |
+| `--request <file>` | | Ratify every change of one request — one decision per behavior. Repeatable. |
+| `--reason <text>` | | **Required.** Why this change is intended. A ratification without a reason is a rubber stamp. |
+| `--by <name>` | | Who is approving. Default: `TRUSPEC_APPROVER`, then `git config user.name`, then the OS user. |
+| `--allow-automated` | | Run even though the environment looks like an agent or CI. See below. |
+| `--env <name>` | `-e` | Environment to load (`environments/<name>.env.yaml`). |
+| `--spec <openapi>` | `-s` | Also validate each spec-linked response against the OpenAPI response schema. |
+| `--var <name=value>` | | Override or add a variable. Repeatable; wins over the environment. |
+| `--grep <regex>` | `-g` | Only send requests whose name or path matches. Approving one request should not re-send the rest of the folder. |
+| `--tag <name>` | | Only send requests carrying this tag. Repeatable. |
+| `--timeout <ms>` | | Per-request timeout. Default `30000`. |
+| `--json` | | Machine-readable `ApproveReport`. |
+| `--insecure` | `-k` | Skip TLS certificate verification (warns on stderr). |
+| `--proxy <url>` | | Route requests through a proxy. |
+| `--no-proxy <list>` | | Hosts that bypass `--proxy`, in `NO_PROXY` syntax. |
+| `--ca <file>` | | Trust an extra CA certificate. Repeatable. |
+| `--client-cert <file>` | | Client certificate for mutual TLS. |
+| `--client-key <file>` | | Client key for mutual TLS. |
+| `--client-key-passphrase <s>` | | Passphrase for an encrypted client key. |
+| `--allow-host <host>` | | Only send to this host. Repeatable. See [Safety flags](#safety-flags). |
+| `--read-only` | | Refuse any method other than `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | | Append one JSON line per request to this file. |
+
+There is deliberately **no approve-everything switch**: an approval names a change id or a request,
+and carries a reason. Approving a request with no contract records one; approving an orphaned
+contract deletes it. Afterwards `verify` passes, and the updated `*.behavior.yaml` is what you
+commit — the pull request is the approval.
+
+**`approve` refuses to run when it looks like an agent or a CI runner is driving it** (`CLAUDECODE`,
+`TRUSPEC_AGENT`, `CI` or `GITHUB_ACTIONS` is set), unless `--allow-automated` is passed. This is a
+**speed bump, not a security boundary**: an agent can pass the flag, unset the variable, or edit
+the YAML by hand. What binds is CI — [`ratify`](#ratify) fails a pull request whose contract
+changes were not approved by a code owner other than its author.
+
+**Exit code:** `0` ratified · `1` a change could not be ratified (not found, or a runtime error) ·
+`2` usage error (no `--reason`, no selector) or refused as automated.
+
+```bash
+truspec verify ./api --env local                          # lists changes with ids
+truspec approve ./api --env local --id 3fa9c1d2 --reason "owner moved to /owners"
+truspec approve ./api --env local --request pets/get-pet.tspec.yaml --reason "v2 response"
+```
+
+---
+
+## `status`
+
+Show what is under contract. Reads files only; no request is sent.
+
+```
+truspec status [<dir>] [--json]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--json` | | Machine-readable `BehaviorStatus`. |
+
+Lists each request with a contract (paths recorded, ratifications, who last ratified and why), the
+requests with none, and any orphaned contract.
+
+**Exit code:** `0` normally, `1` if a contract file is invalid or orphaned, or the path is missing.
+
+---
+
+## `ratify`
+
+Decide whether a pull request's changes to behavior contracts were approved by someone allowed to
+approve them: **not the author, not an agent or a bot, and a code owner of the file** when
+CODEOWNERS names one. Adding, changing, renaming or deleting a `*.behavior.yaml` all count.
+
+```
+truspec ratify --base <ref> --author <login> --approvals <a,b|@file> [--head <ref>]
+               [--agent-login <login>] [--codeowners <file>] [--teams <file>] [--json]
+```
+
+| Flag | Alias | Description |
+|---|---|---|
+| `--base <ref>` | | **Required.** The branch the pull request merges into (e.g. `origin/main`). |
+| `--head <ref>` | | The pull request's head. Default `HEAD`. |
+| `--author <login>` | | **Required.** The pull request's author; their approval never counts. |
+| `--approvals <list>` | | **Required.** Logins whose latest review is an approval: a comma list, or `@file.json` holding an array of logins. An empty string means none. |
+| `--agent-login <login>` | | An identity that may never ratify (an agent's account). Repeatable. Logins ending `[bot]` or `-bot` never count. |
+| `--codeowners <file>` | | Use this CODEOWNERS file instead of the base ref's. |
+| `--teams <file>` | | JSON map of `org/team` to member logins, for CODEOWNERS entries that name a team. A team that cannot be resolved fails closed. |
+| `--json` | | Machine-readable result. |
+
+Changed contract files come from `git diff base...head` (by merge base, so a stale base does not
+report other people's changes). **CODEOWNERS is read from the base ref, never from the head**: a
+pull request that rewrote CODEOWNERS to name its own author would otherwise approve itself.
+
+The branch protection of your host is what makes this binding — run it as a required check, with
+the `ratify` job and its pinned TruSpec version defined where the pull request cannot edit them.
+
+**Exit code:** `0` ratified, or no contract changed · `1` not ratified · `2` usage or git error.
+
+```bash
+truspec ratify --base origin/main --author dana --approvals lee,sam
+truspec ratify --base origin/main --author dana --approvals @approvals.json --teams teams.json
+```
+
+---
+
+## Safety flags
+
+`run`, `record`, `verify`, `diff` and `approve` accept three flags that bound what a request may
+do. They are enforced where the request leaves the process, not in a prompt, so they hold whoever
+asked for the request — you, a script, or an agent.
+
+| Flag | Description |
+|---|---|
+| `--allow-host <host>` | Only send to this host: `api.example.com`, `*.example.com` (whole labels; it does not match `example.com` itself), or `host:port`. Repeatable. Checked on every redirect hop too. |
+| `--read-only` | Refuse every method except `GET`, `HEAD` and `OPTIONS`. |
+| `--audit-log <file>` | Append one JSON object per request, allowed or refused: time, actor, method, host, path, decision, status, duration. **Never** the query string, a header, or a body — and a transport failure is logged by error class, not message. If the log cannot be opened for appending, the command fails before the first request and nothing is sent. |
+
+Refused requests surface as ordinary request errors (so `verify` exits `2`), never as a crash.
+
+The same boundary can be set once for everything under a harness with environment variables, which
+the flags override: `TRUSPEC_ALLOW_HOSTS` (comma list), `TRUSPEC_READ_ONLY` (`1`), `TRUSPEC_AUDIT_LOG`
+(path) and `TRUSPEC_ACTOR` (the name recorded in the log; default `cli`).
 
 ---
 
