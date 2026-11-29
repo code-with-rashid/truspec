@@ -1,5 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
+import {
+  VERIFY_FORMATS,
+  type VerifyFormat,
+  behaviorStatus,
+  formatVerify,
+  recordBehavior,
+  redactTokens,
+  verifyBehavior,
+} from "@truspec/core/behavior";
 import { CODEGEN_TARGETS, codegenTargetIds, generateCode } from "@truspec/core/codegen";
 import { collectionDocs } from "@truspec/core/docs";
 import { buildJsonSchemas, parse, SCHEMA_VERSION } from "@truspec/core/format";
@@ -26,6 +35,8 @@ import {
 export interface ToolContext {
   cwd: string;
   fetch?: typeof globalThis.fetch;
+  /** Environment used to resolve declared secrets. Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -337,3 +348,64 @@ export function environmentsTool(ctx: ToolContext, dir = ".", diff?: [string, st
   }
   return diffEnvironments(a, b);
 }
+
+// ----------------------- behavior contract tools -----------------------
+//
+// Deliberately four tools and no fifth. An agent can record a contract for a request that has none,
+// check behavior against it, read the diff, and see what is under contract. It cannot approve a
+// change: approval is a human act (`truspec approve`, then a code owner's review on the pull
+// request), because the author of a change must never be its judge.
+
+export interface BehaviorToolInput {
+  dir: string;
+  env?: string;
+}
+
+export async function recordTool(
+  ctx: ToolContext,
+  input: BehaviorToolInput & { runs?: number; strict?: boolean; headers?: string[] },
+) {
+  const abs = requireDir(workspacePath(ctx, input.dir), input.dir);
+  // Never `force`: re-baselining an existing contract is a ratification, and ratification is not
+  // reachable from here.
+  return recordBehavior(abs, {
+    cwd: ctx.cwd,
+    fetch: ctx.fetch,
+    env: input.env,
+    processEnv: ctx.env ?? process.env,
+    runs: Math.min(10, Math.max(1, Math.floor(input.runs ?? 2))),
+    strict: input.strict,
+    headers: input.headers,
+  });
+}
+
+export async function verifyTool(
+  ctx: ToolContext,
+  input: BehaviorToolInput & { allowAdditive?: boolean; allowUnrecorded?: boolean },
+) {
+  const abs = requireDir(workspacePath(ctx, input.dir), input.dir);
+  return verifyBehavior(abs, {
+    cwd: ctx.cwd,
+    fetch: ctx.fetch,
+    env: input.env,
+    processEnv: ctx.env ?? process.env,
+    allowAdditive: input.allowAdditive,
+    allowUnrecorded: input.allowUnrecorded,
+  });
+}
+
+/** The behavior diff, rendered for a reader. Changes are the answer here, not an error. */
+export async function diffTool(
+  ctx: ToolContext,
+  input: BehaviorToolInput & { allowAdditive?: boolean; allowUnrecorded?: boolean; format?: VerifyFormat },
+) {
+  const report = await verifyTool(ctx, input);
+  return { report, text: formatVerify(report, input.format ?? "markdown") };
+}
+
+export function statusTool(ctx: ToolContext, dir: string) {
+  const abs = requireDir(workspacePath(ctx, dir), dir);
+  return behaviorStatus(abs, { cwd: ctx.cwd });
+}
+
+export { VERIFY_FORMATS, redactTokens };

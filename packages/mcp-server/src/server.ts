@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { type MockServerHandle, startMockServer } from "@truspec/core/mock";
 import { z } from "zod";
+import { redactTokens } from "@truspec/core/behavior";
+import { scopeFor, withDenials } from "./policy";
 import * as tools from "./tools";
 
 declare const __TRUSPEC_VERSION__: string | undefined;
@@ -10,15 +12,31 @@ const VERSION = typeof __TRUSPEC_VERSION__ === "string" ? __TRUSPEC_VERSION__ : 
 export interface ServerContext {
   cwd?: string;
   fetch?: typeof globalThis.fetch;
+  /** Environment the execution policy and secrets are read from. Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
 }
 
 const json = (data: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
 });
 
+/** Free text bound for a model passes through the token redactor first: a backstop, not the defence. */
+const safeJson = (data: unknown) => ({
+  content: [{ type: "text" as const, text: redactTokens(JSON.stringify(data, null, 2)) }],
+});
+
 /** Build the TruSpec MCP server with all tools registered against the core engine. */
 export function createServer(ctx: ServerContext = {}): McpServer {
-  const c: tools.ToolContext = { cwd: ctx.cwd ?? process.cwd(), fetch: ctx.fetch };
+  const env = ctx.env ?? process.env;
+  const base: tools.ToolContext = { cwd: ctx.cwd ?? process.cwd(), fetch: ctx.fetch, env };
+  // The existing tools behave exactly as before unless the operator launched the server with an
+  // execution policy (TRUSPEC_ALLOW_HOSTS / TRUSPEC_READ_ONLY / TRUSPEC_AUDIT_LOG).
+  const c = scopeFor(base, env, false).ctx;
+  /** Run a behavior tool under its own policy scope (read-only unless TRUSPEC_MCP_ALLOW_WRITE=1). */
+  const behave = async <T extends object>(fn: (ctx: tools.ToolContext) => Promise<T> | T) => {
+    const scope = scopeFor(base, env, true);
+    return withDenials(await fn(scope.ctx), scope.denials);
+  };
   const server = new McpServer({ name: "truspec", version: VERSION });
   let mock: MockServerHandle | undefined;
 
@@ -341,6 +359,73 @@ export function createServer(ctx: ServerContext = {}): McpServer {
       description: "List the languages and clients truspec_codegen can render a request into.",
     },
     async () => json(tools.codegenTargetsTool()),
+  );
+
+  const behaviorInput = {
+    dir: z.string().default(".").describe("Collection directory, relative to the workspace."),
+    env: z.string().optional().describe("Environment name."),
+  };
+  const compareInput = {
+    ...behaviorInput,
+    allowAdditive: z.boolean().optional().describe("A new response field is reported but does not fail the check."),
+    allowUnrecorded: z.boolean().optional().describe("A request with no contract yet does not fail the check."),
+  };
+
+  server.registerTool(
+    "truspec_record",
+    {
+      title: "Record behavior contracts",
+      description:
+        "Record the observed behavior (status, content type, response shape) of requests that have no contract yet, as *.behavior.yaml files next to them. Never overwrites an existing contract: changing one is a human decision (truspec approve), not available here. Sends the requests, read-only by default.",
+      inputSchema: {
+        ...behaviorInput,
+        runs: z.number().int().min(1).max(10).default(2).describe("Observations per request; 2+ lets TruSpec see what varies."),
+        strict: z.boolean().optional().describe("Also pin values that were identical on every run."),
+        headers: z.array(z.string()).optional().describe("Response header names to pin."),
+      },
+    },
+    async (input) => safeJson(await behave((x) => tools.recordTool(x, input))),
+  );
+
+  server.registerTool(
+    "truspec_verify",
+    {
+      title: "Verify behavior against contracts",
+      description:
+        "Send the requests and compare each response with its recorded contract. exitCode 0 = matches, 1 = behavior changed (stop, show the human truspec_diff; never edit a *.behavior.yaml to make this pass), 2 = could not tell (infrastructure). Read-only by default.",
+      inputSchema: compareInput,
+    },
+    async (input) => safeJson(await behave((x) => tools.verifyTool(x, input))),
+  );
+
+  server.registerTool(
+    "truspec_diff",
+    {
+      title: "Behavior diff",
+      description:
+        "The per-behavior diff a human reviews: what changed in each response compared with its contract, as Markdown by default. Changes are the answer, not an error. Read-only by default.",
+      inputSchema: {
+        ...compareInput,
+        format: z.enum(tools.VERIFY_FORMATS).default("markdown").describe("markdown, text, json, junit or sarif."),
+      },
+    },
+    async (input) => {
+      const out = await behave((x) => tools.diffTool(x, input));
+      const lines = out.policy ? out.policy.denied.map((d) => `> - ${d.method} ${d.host}${d.path}: ${d.reason ?? "refused"}`) : [];
+      const note = out.policy ? ["", "", `> ${out.policy.note}`, ...lines, ""].join(String.fromCharCode(10)) : "";
+      return { content: [{ type: "text" as const, text: redactTokens(out.text + note) }] };
+    },
+  );
+
+  server.registerTool(
+    "truspec_status",
+    {
+      title: "Behavior contract status",
+      description:
+        "What is under contract: requests with and without a *.behavior.yaml, orphaned contracts, and the last human ratification of each. Reads files only; sends nothing.",
+      inputSchema: { dir: z.string().default(".").describe("Collection directory.") },
+    },
+    async ({ dir }) => safeJson(tools.statusTool(c, dir)),
   );
 
   return server;

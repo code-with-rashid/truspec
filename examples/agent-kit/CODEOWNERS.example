@@ -1,0 +1,17 @@
+# Who may approve a change to what an API is promised to do.
+#
+# A pull request that edits a *.behavior.yaml file has changed the contract, so it merges only
+# with an approval from one of these owners. The pull request's author never counts - nor does
+# an agent - so the rule holds even if an agent opened the PR or is also a collaborator.
+#
+# Copy to .github/CODEOWNERS, replace the owners, and turn on "Require review from Code Owners"
+# in the branch protection rule for your default branch. That setting is what makes it binding.
+
+*.behavior.yaml   @your-org/api-owners
+
+# Tighter ownership for a sensitive area (the last matching rule wins):
+# /billing/**/*.behavior.yaml   @your-org/billing-leads
+
+# The verifier and the rules are part of the contract: changing them needs the same owners.
+/.github/CODEOWNERS      @your-org/api-owners
+/.github/workflows/      @your-org/api-owners
