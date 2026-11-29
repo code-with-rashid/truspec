@@ -71,6 +71,34 @@ kill %1
 
 ---
 
+## Lock in behavior (60 seconds, offline)
+
+The examples also ship **behavior contracts**: a `*.behavior.yaml` next to each request, recorded
+from the example's own mock. With the mock from the previous step still running, try the whole
+loop:
+
+```bash
+truspec verify examples/blog --env local                  # behavior matches its contracts (exit 0)
+
+# pretend the API used to return string ids, in a scratch copy:
+cp -r examples/blog blog-demo
+sed -i 's/\$.id: { type: integer }/\$.id: { type: string }/' blog-demo/posts/get-post.behavior.yaml
+
+truspec verify blog-demo --env local                      # exit 1: $.id changed type, with a change id
+truspec approve blog-demo --env local --request get-post.tspec.yaml --reason "ids are integers now"
+truspec verify blog-demo --env local                      # exit 0 again; the reason is recorded in the file
+rm -r blog-demo
+```
+
+`approve` is a human's command: it refuses to run when it detects an agent or CI environment
+(`CLAUDECODE`, `CI`, `TRUSPEC_AGENT`), unless you pass `--allow-automated`.
+
+For your own collection, start with `truspec record <dir> --env local` and commit the
+`*.behavior.yaml` files it writes. Then read [Behavior contracts](./behavior-contract.md): what
+a contract records, how changes are ratified in CI, and where it does not help.
+
+---
+
 ## Your first collection
 
 A collection is a folder of plain-text YAML files. Here's a minimal one you can create by
@@ -174,6 +202,7 @@ resolution work, and the **[File format reference](./file-format.md)** for every
 
 - **[Core concepts](./concepts.md)** — understand the moving parts before you scale up.
 - **[File format](./file-format.md)** — the full schema: assertions, bodies, auth, capture.
-- **[Spec sync](./spec-sync.md)** — the reason TruSpec exists: keep code and spec honest.
+- **[Behavior contracts](./behavior-contract.md)**: record what your API does and require a human to approve changes.
+- **[Spec sync](./spec-sync.md)** — keep code and OpenAPI spec honest.
 - **[CI/CD integration](./ci.md)** — make `truspec` a build gate.
 - **[AI agents (MCP)](./mcp.md)** — let Claude Code author and run your collection.

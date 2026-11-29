@@ -64,6 +64,26 @@ from your API, because the build fails the moment it does.
 
 ---
 
+## Behavior contracts
+
+The spec says what you *intend*. A **behavior contract** records what the API *does*: for each
+request, a `*.behavior.yaml` beside it holds the status, content type, and the shape of the
+response body (types and formats, not values).
+
+```
+truspec record  →  *.behavior.yaml, committed
+truspec verify  →  compare a fresh response to it; exit 0 / 1 / 2
+truspec approve →  a human accepts a change, with a reason
+truspec ratify  →  CI: a changed contract needs someone other than the author
+```
+
+The idea that organises all of it: **the author of a change is never its judge.** `verify` is
+deterministic code, not a model. The contract is a file in git, so changing it is a visible diff.
+And accepting the change needs a different person. That matters most when the author is an AI
+agent that can also edit the tests. Read [Behavior contracts](./behavior-contract.md).
+
+---
+
 ## The workspace
 
 The **workspace** is the root TruSpec resolves environments and folder config from. You
@@ -168,10 +188,12 @@ it:
   ├─ runner      interpolation, auth, fetch, declarative assertions, scripts
   ├─ workspace   discovery, folder inheritance, env + secret resolution
   ├─ spec        OpenAPI drift + coverage + response contract validation
+  ├─ behavior    record / verify / diff / approve / ratify behavior contracts
+  ├─ safety      host allowlist, read-only mode, audit log for outgoing requests
   ├─ importers   Postman v2.1 + Bruno → .tspec.yaml
   └─ mock        local mock server generated from a spec
 truspec              — the CLI
-@truspec/mcp-server  — the agent surface (23 MCP tools)
+@truspec/mcp-server  — the agent surface (27 MCP tools)
 @truspec/web         — the local web UI (truspec serve)
 ```
 

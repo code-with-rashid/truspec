@@ -37,6 +37,7 @@ export default defineConfig({
         text: "Reference",
         items: [
           { text: "File format", link: "/file-format" },
+          { text: "Behavior file format", link: "/behavior-format" },
           { text: "CLI", link: "/cli" },
           { text: "Programmatic API", link: "/api" },
         ],
@@ -44,11 +45,13 @@ export default defineConfig({
       {
         text: "Guides",
         items: [
+          { text: "Behavior contracts", link: "/behavior-contract" },
           { text: "Spec sync", link: "/spec-sync" },
           { text: "Mock server", link: "/mocking" },
           { text: "Importing", link: "/importing" },
           { text: "Scripting", link: "/scripting" },
           { text: "CI/CD", link: "/ci" },
+          { text: "AI agents", link: "/agents" },
           { text: "AI agents (MCP)", link: "/mcp" },
           { text: "Editors & desktop app", link: "/editors" },
         ],
@@ -63,12 +66,14 @@ export default defineConfig({
           { text: "Overview", link: "/" },
           { text: "Getting started", link: "/getting-started" },
           { text: "Core concepts", link: "/concepts" },
+          { text: "Behavior contracts", link: "/behavior-contract" },
         ],
       },
       {
         text: "Reference",
         items: [
           { text: "File format", link: "/file-format" },
+          { text: "Behavior file format", link: "/behavior-format" },
           { text: "CLI", link: "/cli" },
           { text: "Programmatic API", link: "/api" },
         ],
@@ -81,6 +86,7 @@ export default defineConfig({
           { text: "Importing", link: "/importing" },
           { text: "Scripting", link: "/scripting" },
           { text: "CI/CD integration", link: "/ci" },
+          { text: "AI agents: rules, hook & safety", link: "/agents" },
           { text: "AI agents (MCP)", link: "/mcp" },
           { text: "Editors: Web UI, Desktop app & VS Code", link: "/editors" },
         ],
