@@ -176,7 +176,8 @@ describe("the published behavior JSON Schema", () => {
 describe("the contract examples in the docs", () => {
   /** The first fenced ```yaml block in a doc that starts with a `tspecBehavior` line. */
   function behaviorBlocks(file: string): string[] {
-    const text = readFileSync(join(repoRoot, "docs", file), "utf8");
+    // A Windows checkout has CRLF line endings; the fences below are matched on LF.
+    const text = readFileSync(join(repoRoot, "docs", file), "utf8").replace(/\r\n/g, "\n");
     return [...text.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1] as string).filter((b) => /^tspecBehavior:/m.test(b));
   }
 
