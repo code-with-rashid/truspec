@@ -1,0 +1,95 @@
+# Copy this into YOUR repo at .github/workflows/behavior-contract.yml
+#
+# Two jobs, split by what they are allowed to run:
+#
+#   verify  — `pull_request`. Runs the pull request's own code and requests against your API and
+#             fails if behavior no longer matches the committed *.behavior.yaml contracts. It gets
+#             a read-only token for forks, so it holds no powers worth stealing.
+#
+#   ratify  — `pull_request_target` / `pull_request_review`. Runs ONLY code from the base branch
+#             (it checks out the base commit and never executes anything from the pull request),
+#             and fails unless every changed contract was approved by a code owner who is not the
+#             author and not an agent. Because it is a `_target` workflow, the pull request cannot
+#             edit it to approve itself.
+#
+# Make both jobs REQUIRED checks and turn on "Require review from Code Owners" (see CODEOWNERS next
+# to this file). That — not this file — is what makes the rule binding. See docs/ci.md.
+#
+# Replace the two `uses:` SHAs with the full commit SHA of a TruSpec release you have reviewed.
+# Do not use a moving tag for a gate. `version:` must be an exact release as well.
+name: API behavior contract
+
+on:
+  pull_request:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Re-evaluate when someone approves or dismisses, without waiting for another push.
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # only to keep one sticky comment; drop it (and the comment step) if you prefer
+    steps:
+      - uses: actions/checkout@v4
+
+      # Start the API the requests talk to — a docker compose stack, a dev server, or an offline
+      # mock of your OpenAPI spec:  npx truspec mock openapi.yaml --port 4000 &
+      - name: Start the API under test
+        run: echo "start your API here"
+
+      # `verify` exits 0 (behavior matches), 1 (behavior changed — needs ratification), or
+      # 2 (could not tell: the API was unreachable or a request could not be built).
+      - name: Verify behavior
+        id: verify
+        uses: code-with-rashid/truspec@0000000000000000000000000000000000000000 # replace with a reviewed release SHA
+        with:
+          command: verify
+          dir: api
+          env: ci
+          format: markdown
+          output: behavior-report.md
+          version: "0.10.0"
+
+      # Posted even when verify failed — that is exactly when the diff is wanted. Skipped for fork
+      # pull requests, whose token cannot write.
+      - name: Update the behavior-diff comment
+        if: ${{ always() && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('behavior-report.md') != '' }}
+        uses: code-with-rashid/truspec/ratify@0000000000000000000000000000000000000000 # replace with a reviewed release SHA
+        with:
+          mode: comment
+          comment: "true"
+          report-file: behavior-report.md
+          version: "0.10.0"
+
+  ratify:
+    if: github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The BASE commit, not the pull request: CODEOWNERS and the verifier come from the branch
+      # the change is merging into. Nothing from the pull request is ever executed here.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a human code owner to ratify contract changes
+        uses: code-with-rashid/truspec/ratify@0000000000000000000000000000000000000000 # replace with a reviewed release SHA
+        with:
+          version: "0.10.0"
+          # Accounts that may never ratify, whatever their review says (bots ending in [bot] are
+          # always excluded).
+          agent-logins: |
+            claude-agent
+            copilot-swe-agent

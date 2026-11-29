@@ -1,0 +1,235 @@
+name: "TruSpec ratify"
+description: "Require that a change to a TruSpec behavior contract (*.behavior.yaml) is approved by someone other than its author — an agent never ratifies its own change. Optionally keeps one sticky PR comment with the behavior diff."
+author: "Rashid Mahmood"
+
+branding:
+  icon: "check-square"
+  color: "blue"
+
+# SECURITY MODEL — read docs/ci.md#ratifying-behavior-changes before using this.
+#
+# * Run the `check` mode from a `pull_request_target` workflow that checks out the BASE commit, so
+#   the pull request cannot edit the verifier, this action, or CODEOWNERS to approve itself.
+#   Never run request files or scripts from the pull request under `pull_request_target`.
+# * Pin this action by full commit SHA, and pin `version` below to an exact release. `latest` is
+#   refused on purpose: a gate that follows a moving tag is a gate someone else can change.
+# * What makes the result binding is branch protection (or a ruleset): require this check, and
+#   require review from code owners. This action explains and double-checks; the host enforces.
+#
+# Token permissions: `contents: read` and `pull-requests: read` for `check`; add `pull-requests:
+# write` for `comment`. Resolving `@org/team` owners also needs a token that can read org team
+# membership; without it a team-owned contract fails closed with a message saying so.
+
+inputs:
+  mode:
+    description: "`check` (default) verifies the ratification rules. `comment` only posts/updates the sticky behavior-diff comment from `report-file`."
+    required: false
+    default: "check"
+  version:
+    description: "Exact version of the `truspec` npm package to run, e.g. 0.10.0. Must be pinned: `latest` and ranges are rejected."
+    required: false
+    default: "0.10.0"
+  base-ref:
+    description: "Base commit to diff against (merge base is used). Defaults to the pull request's base commit."
+    required: false
+    default: ""
+  head-ref:
+    description: "Head commit of the change under review. Defaults to the pull request's head commit, fetched without being checked out."
+    required: false
+    default: ""
+  agent-logins:
+    description: "Logins that may never ratify (agent or bot accounts). Comma, space or newline separated. Bots ending in [bot] are always excluded."
+    required: false
+    default: ""
+  fresh-approvals:
+    description: "`true` (default) counts only approvals given on the current head commit, so a later push needs a fresh approval."
+    required: false
+    default: "true"
+  comment:
+    description: "`true` posts/updates one sticky PR comment from `report-file` (marker `<!-- truspec-behavior-report -->`)."
+    required: false
+    default: "false"
+  report-file:
+    description: "Markdown produced by `truspec diff --format markdown --output <file>` in an UNPRIVILEGED job. Used by `comment`."
+    required: false
+    default: ""
+  github-token:
+    description: "Token used with the GitHub API (reviews, team members, comments)."
+    required: false
+    default: ${{ github.token }}
+  node-version:
+    description: "Node.js version to set up (TruSpec requires >= 22)."
+    required: false
+    default: "22"
+
+outputs:
+  ratified:
+    description: "`true` when the change is ratified (or there was nothing to ratify)."
+    value: ${{ steps.check.outputs.ratified }}
+  changed:
+    description: "Number of contract files the pull request changes."
+    value: ${{ steps.check.outputs.changed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Refuse an unpinned version
+      shell: bash
+      env:
+        TS_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if ! printf '%s' "$TS_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+          echo "::error::truspec ratify: 'version' must be an exact release such as 0.10.0 (got '$TS_VERSION'). A gate that follows a moving tag can be changed by someone else."
+          exit 1
+        fi
+
+    - name: Set up Node.js
+      if: ${{ inputs.mode == 'check' }}
+      uses: actions/setup-node@v6
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Fetch the pull request head (without checking it out)
+      id: refs
+      if: ${{ inputs.mode == 'check' }}
+      shell: bash
+      env:
+        TS_BASE: ${{ inputs.base-ref || github.event.pull_request.base.sha }}
+        TS_HEAD: ${{ inputs.head-ref || github.event.pull_request.head.sha }}
+        TS_PR: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        if [ -z "$TS_BASE" ] || [ -z "$TS_HEAD" ]; then
+          echo "::error::truspec ratify: no pull request context. Run it from a pull_request, pull_request_target or pull_request_review workflow, or pass base-ref and head-ref."
+          exit 1
+        fi
+        # The base is checked out; the head only needs to exist as an object so `git diff base...head` works.
+        if ! git cat-file -e "$TS_HEAD^{commit}" 2>/dev/null; then
+          [ -n "$TS_PR" ] || { echo "::error::truspec ratify: head commit $TS_HEAD is not available locally"; exit 1; }
+          git fetch --no-tags origin "pull/$TS_PR/head"
+        fi
+        git cat-file -e "$TS_BASE^{commit}" 2>/dev/null || { echo "::error::truspec ratify: base commit $TS_BASE is not available. Check out with fetch-depth: 0."; exit 1; }
+        echo "base=$TS_BASE" >> "$GITHUB_OUTPUT"
+        echo "head=$TS_HEAD" >> "$GITHUB_OUTPUT"
+
+    - name: Collect approvals and team membership
+      id: reviews
+      if: ${{ inputs.mode == 'check' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TS_REPO: ${{ github.repository }}
+        TS_PR: ${{ github.event.pull_request.number }}
+        TS_HEAD: ${{ steps.refs.outputs.head }}
+        TS_FRESH: ${{ inputs.fresh-approvals }}
+        TS_AUTHOR: ${{ github.event.pull_request.user.login }}
+      run: |
+        set -euo pipefail
+        [ -n "$TS_PR" ] || { echo "::error::truspec ratify: needs a pull request number"; exit 1; }
+
+        # The latest review per reviewer decides: a later "changes requested" or dismissal cancels
+        # an earlier approval, and a plain comment changes nothing. Approvals given on an older head
+        # commit are dropped unless fresh-approvals is "false".
+        gh api --paginate "repos/$TS_REPO/pulls/$TS_PR/reviews" > reviews.json
+        jq -rs --arg head "$TS_HEAD" --arg fresh "$TS_FRESH" '
+          add
+          | map(select(.state != "COMMENTED" and .state != "PENDING" and .user != null))
+          | group_by(.user.login)
+          | map(sort_by(.submitted_at) | last)
+          | map(select(.state == "APPROVED" and ($fresh != "true" or .commit_id == $head)))
+          | map(.user.login)
+          | join(",")' reviews.json > approvals.txt
+        echo "approvals=$(cat approvals.txt)" >> "$GITHUB_OUTPUT"
+        echo "author=$TS_AUTHOR" >> "$GITHUB_OUTPUT"
+
+        # CODEOWNERS comes from the base checkout the workflow made, never from the pull request.
+        owners_file=""
+        for f in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+          if [ -f "$f" ]; then owners_file="$f"; break; fi
+        done
+        echo "codeowners=$owners_file" >> "$GITHUB_OUTPUT"
+
+        # Team owners (@org/team) are resolved best-effort. If it fails, truspec fails closed and
+        # says which team it could not resolve.
+        echo '{}' > teams.json
+        if [ -n "$owners_file" ]; then
+          for team in $(grep -v '^[[:space:]]*#' "$owners_file" | grep -Eo '@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' | sort -u); do
+            org="${team#@}"; org="${org%%/*}"; slug="${team#*/}"
+            if members=$(gh api --paginate "orgs/$org/teams/$slug/members" --jq '.[].login' 2>/dev/null); then
+              jq --arg k "$org/$slug" --argjson v "$(printf '%s\n' "$members" | jq -R . | jq -s .)" '. + {($k): $v}' teams.json > teams.next && mv teams.next teams.json
+            else
+              echo "::warning::could not read members of $team (the token needs org team read access); contracts owned by it will not be ratifiable until it can"
+            fi
+          done
+        fi
+        echo "teams=teams.json" >> "$GITHUB_OUTPUT"
+
+    - name: Check ratification
+      id: check
+      if: ${{ inputs.mode == 'check' }}
+      shell: bash
+      env:
+        TS_VERSION: ${{ inputs.version }}
+        TS_BASE: ${{ steps.refs.outputs.base }}
+        TS_HEAD: ${{ steps.refs.outputs.head }}
+        TS_AUTHOR: ${{ steps.reviews.outputs.author }}
+        TS_APPROVALS: ${{ steps.reviews.outputs.approvals }}
+        TS_OWNERS: ${{ steps.reviews.outputs.codeowners }}
+        TS_TEAMS: ${{ steps.reviews.outputs.teams }}
+        TS_AGENTS: ${{ inputs.agent-logins }}
+      run: |
+        set -uo pipefail
+        args=( ratify --base "$TS_BASE" --head "$TS_HEAD" --author "$TS_AUTHOR" --approvals "$TS_APPROVALS" --teams "$TS_TEAMS" )
+        [ -n "$TS_OWNERS" ] && args+=( --codeowners "$TS_OWNERS" )
+        # Agent logins: comma, space or newline separated; one --agent-login each.
+        for login in $(printf '%s' "$TS_AGENTS" | tr ',' ' '); do args+=( --agent-login "$login" ); done
+
+        echo "+ npx -y truspec@$TS_VERSION ${args[*]}"
+        npx -y "truspec@$TS_VERSION" "${args[@]}" --json > ratify.json
+        rc=$?
+        # Same run, human-readable, for the log and the job summary.
+        npx -y "truspec@$TS_VERSION" "${args[@]}" > ratify.txt || true
+        cat ratify.txt
+        {
+          echo '### TruSpec behavior ratification'
+          echo '```'
+          cat ratify.txt
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        echo "changed=$(jq -r '.changed // 0' ratify.json 2>/dev/null || echo 0)" >> "$GITHUB_OUTPUT"
+        if [ "$rc" -eq 0 ]; then echo "ratified=true" >> "$GITHUB_OUTPUT"; else echo "ratified=false" >> "$GITHUB_OUTPUT"; fi
+        if [ "$rc" -ne 0 ]; then
+          echo "::error::Behavior contract changes are not ratified. A code owner other than the author must approve them."
+          exit "$rc"
+        fi
+
+    - name: Post or update the behavior-diff comment
+      if: ${{ inputs.comment == 'true' && inputs.report-file != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TS_REPO: ${{ github.repository }}
+        TS_PR: ${{ github.event.pull_request.number }}
+        TS_REPORT: ${{ inputs.report-file }}
+      run: |
+        set -euo pipefail
+        marker='<!-- truspec-behavior-report -->'
+        [ -n "$TS_PR" ] || { echo "::error::truspec ratify: commenting needs a pull request"; exit 1; }
+        [ -f "$TS_REPORT" ] || { echo "::error::truspec ratify: report file '$TS_REPORT' not found"; exit 1; }
+
+        # A comment is capped at 65,536 characters; keep well under it and say so when trimmed.
+        body="$(head -c 60000 "$TS_REPORT")"
+        if [ "$(wc -c < "$TS_REPORT")" -gt 60000 ]; then body="$body"$'\n\n'"_Report truncated; run \`truspec diff\` locally for the rest._"; fi
+        case "$body" in *"$marker"*) ;; *) body="$marker"$'\n'"$body" ;; esac
+        printf '%s\n' "$body" > comment.md
+
+        existing="$(gh api --paginate "repos/$TS_REPO/issues/$TS_PR/comments" --jq ".[] | select(.body | contains(\"$marker\")) | .id" | head -n1)"
+        if [ -n "$existing" ]; then
+          gh api -X PATCH "repos/$TS_REPO/issues/comments/$existing" -F body=@comment.md > /dev/null
+          echo "updated comment $existing"
+        else
+          gh api -X POST "repos/$TS_REPO/issues/$TS_PR/comments" -F body=@comment.md > /dev/null
+          echo "created comment"
+        fi
