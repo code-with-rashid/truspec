@@ -125,8 +125,10 @@ describe("format: json schema", () => {
       "request.schema.json",
       "folder.schema.json",
       "environment.schema.json",
+      "behavior.schema.json",
     ]);
     expect(JSON.stringify(schemas["request.schema.json"])).toMatch(/method/);
+    expect(JSON.stringify(schemas["behavior.schema.json"])).toMatch(/tspecBehavior/);
   });
 });
 

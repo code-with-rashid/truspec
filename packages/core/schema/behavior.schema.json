@@ -1,0 +1,161 @@
+{
+  "$ref": "#/definitions/TruSpecBehavior",
+  "definitions": {
+    "TruSpecBehavior": {
+      "type": "object",
+      "properties": {
+        "tspecBehavior": {
+          "type": "string",
+          "const": "1"
+        },
+        "request": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "response": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "integer"
+            },
+            "contentType": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "json",
+                "text",
+                "empty",
+                "binary"
+              ]
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "body": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "null",
+                          "boolean",
+                          "integer",
+                          "number",
+                          "string",
+                          "object",
+                          "array"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "null",
+                            "boolean",
+                            "integer",
+                            "number",
+                            "string",
+                            "object",
+                            "array"
+                          ]
+                        },
+                        "minItems": 2
+                      }
+                    ]
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "type",
+                      "format",
+                      "exact",
+                      "ignore"
+                    ]
+                  },
+                  "value": {},
+                  "optional": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "bodySha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "ratified": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "by",
+              "at",
+              "reason",
+              "changes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "tspecBehavior",
+        "request",
+        "runs",
+        "response"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
